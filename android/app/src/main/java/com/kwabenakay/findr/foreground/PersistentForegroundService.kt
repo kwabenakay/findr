@@ -2,6 +2,8 @@ package com.kwabenakay.findr.foreground
 
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.IBinder
 import androidx.core.app.ServiceCompat
 
@@ -10,13 +12,23 @@ class PersistentForegroundService : Service() {
         val payload = NotificationPayload.fromIntent(this, intent)
         ForegroundNotificationManager.ensureChannel(this, payload)
         val notification = ForegroundNotificationManager.build(this, payload)
-        ServiceCompat.startForeground(
-            this,
-            NOTIFICATION_ID,
-            notification,
-            ServiceCompat.FOREGROUND_SERVICE_TYPE_MANIFEST
-        )
-        return START_STICKY
+        val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        } else {
+            0
+        }
+        return try {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                notification,
+                serviceType
+            )
+            START_STICKY
+        } catch (error: Exception) {
+            stopSelf()
+            START_NOT_STICKY
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

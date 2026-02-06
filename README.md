@@ -25,6 +25,21 @@ In the output, you'll find options to open the app in a
 
 You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
 
+## Persistent Foreground Service (Android)
+
+- The native service lives under [android/app/src/main/java/com/kwabenakay/findr/foreground](android/app/src/main/java/com/kwabenakay/findr/foreground) and is exposed to JavaScript through [modules/foreground-service.ts](modules/foreground-service.ts).
+- The service automatically starts when the root layout mounts (see [app/\_layout.tsx](app/_layout.tsx#L1-L53)) and displays an ongoing notification so the process survives swipe-away actions in the Recents screen.
+- If you add or modify the native code, rerun `npx expo prebuild` (or `gradlew assembleDebug`) so the changes are included in your Android build.
+- On Android 13+, the app requests the `POST_NOTIFICATIONS` permission before spawning the service. Denying the permission keeps the app running but prevents the notification from showing; grant it to ensure compliance with Android requirements.
+- To test: build/install a dev client (`npx expo run:android`), launch the app, confirm the "Findr is active" notification stays in the tray, then swipe the app away from Recents—the notification and background process should remain.
+
+## Battery Optimization Prompt (Android)
+
+- The native bridge lives under [android/app/src/main/java/com/kwabenakay/findr/power](android/app/src/main/java/com/kwabenakay/findr/power) and surfaces helpers via [modules/battery-optimization.ts](modules/battery-optimization.ts).
+- When the app boots, [app/\_layout.tsx](app/_layout.tsx#L1-L93) checks `isIgnoringBatteryOptimizations()` and, if needed, shows an Alert that routes the user to Android's "Ignore battery optimizations" screen (the `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` intent).
+- The manifest includes `android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, which is required to launch the intent.
+- Verifying DoD: install on a device (Android 6.0+), run the app, dismiss the popup or press **Allow**. Choosing **Allow** opens the system dialog; granting it should list Findr inside Settings ▸ Battery ▸ Battery Optimization ▸ All apps ▸ Findr ▸ **Don't optimize**.
+
 ## Get a fresh project
 
 When you're ready, run:

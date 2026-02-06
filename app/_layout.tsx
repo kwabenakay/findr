@@ -1,66 +1,56 @@
-import { useEffect } from 'react';
-import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
-import { Stack } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
-import { PermissionsAndroid, Platform } from 'react-native';
-import 'react-native-reanimated';
+import { Stack } from "expo-router";
+import { useEffect } from "react";
+import { Alert, Platform } from "react-native";
 
-import { useColorScheme } from '@/hooks/use-color-scheme';
-import { startForegroundService, stopForegroundService } from '@/modules/foreground-service';
+import {
+  isIgnoringBatteryOptimizations,
+  requestIgnoreBatteryOptimizations,
+} from "@/modules/battery-optimization";
+import { startForegroundService } from "@/modules/foreground-service";
 
-export const unstable_settings = {
-  anchor: '(tabs)',
-};
+async function ensureAndroidServices() {
+  if (Platform.OS !== "android") return;
+
+  try {
+    await startForegroundService({
+      title: "Findr is active",
+      message: "Listening for sound spikes to help you locate items.",
+      channelId: "findr-service",
+      channelName: "Findr Background",
+      channelDescription: "Keeps Findr running while the app is closed.",
+      importance: "high",
+      ongoing: true,
+    });
+  } catch {
+    // Ignore startup issues; UI will still render.
+  }
+
+  try {
+    const ignoring = await isIgnoringBatteryOptimizations();
+    if (ignoring) return;
+
+    Alert.alert(
+      "Allow Findr to run in the background",
+      "Findr needs battery optimization disabled to keep listening after the app is closed.",
+      [
+        { text: "Later", style: "cancel" },
+        {
+          text: "Allow",
+          onPress: () => {
+            requestIgnoreBatteryOptimizations().catch(() => undefined);
+          },
+        },
+      ],
+    );
+  } catch {
+    // Ignore battery optimization errors.
+  }
+}
 
 export default function RootLayout() {
-  const colorScheme = useColorScheme();
-
   useEffect(() => {
-    if (Platform.OS !== 'android') {
-      return;
-    }
-
-    let canceled = false;
-
-    const run = async () => {
-      try {
-        if (Platform.Version >= 33) {
-          await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
-        }
-
-        if (!canceled) {
-          await startForegroundService({
-            title: 'Findr is active',
-            message: 'Keeping device sensors ready for quick discovery.',
-            channelId: 'findr.foreground.channel',
-            channelName: 'Findr Background Activity',
-            channelDescription: 'Prevents the app from being killed while you use Findr.',
-            importance: 'low',
-            ongoing: true,
-          });
-        }
-      } catch (error) {
-        console.warn('Failed to start foreground service', error);
-      }
-    };
-
-    run();
-
-    return () => {
-      canceled = true;
-      stopForegroundService().catch((error) => {
-        console.warn('Failed to stop foreground service', error);
-      });
-    };
+    ensureAndroidServices();
   }, []);
 
-  return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <Stack>
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
-      </Stack>
-      <StatusBar style="auto" />
-    </ThemeProvider>
-  );
+  return <Stack screenOptions={{ headerShown: false }} />;
 }
