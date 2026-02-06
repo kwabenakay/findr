@@ -1,6 +1,8 @@
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Alert,
+  PermissionsAndroid,
   Platform,
   Pressable,
   ScrollView,
@@ -21,6 +23,7 @@ import {
 } from "@/modules/alarm-strobe";
 import {
   addAudioSpikeListener,
+  type AudioSpikeEvent,
   startAudioSampling,
   stopAudioSampling,
 } from "@/modules/audio-sampling";
@@ -31,6 +34,63 @@ import {
 
 const THRESHOLDS = [0.35, 0.5, 0.65, 0.8];
 const SAMPLE_RATES = [8000, 16000, 22050, 44100];
+
+type NumberRef = { current: number };
+type TimeoutId = ReturnType<typeof setTimeout> | null;
+type TimeoutSetter = (id: TimeoutId) => void;
+type TimeoutGetter = () => TimeoutId;
+
+function stopStrobeAndClear(setTimeoutId: TimeoutSetter) {
+  stopStrobe().catch(() => undefined);
+  setTimeoutId(null);
+}
+
+function scheduleStrobeStop(
+  getTimeoutId: TimeoutGetter,
+  setTimeoutId: TimeoutSetter,
+) {
+  const existing = getTimeoutId();
+  if (existing) {
+    clearTimeout(existing);
+  }
+
+  const nextId = setTimeout(stopStrobeAndClear, 1400, setTimeoutId);
+  setTimeoutId(nextId);
+}
+
+function handleSpikeEvent(
+  event: AudioSpikeEvent,
+  setLastSpike: React.Dispatch<React.SetStateAction<number | null>>,
+  setSpikeCount: React.Dispatch<React.SetStateAction<number>>,
+  lastTriggerRef: NumberRef,
+  scheduleStop: () => void,
+) {
+  setLastSpike(event.peak);
+  setSpikeCount((count) => count + 1);
+
+  const now = Date.now();
+  if (now - lastTriggerRef.current < 3000) return;
+  lastTriggerRef.current = now;
+
+  ensureAlarmAudible().catch(() => undefined);
+  startStrobe({ intervalMs: 120, durationMs: 1200 }).catch(() => undefined);
+  scheduleStop();
+}
+
+async function requestMicrophonePermission() {
+  const granted = await PermissionsAndroid.request(
+    PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+    {
+      title: "Microphone access",
+      message:
+        "Findr needs microphone access to detect sound spikes and alert you.",
+      buttonNegative: "Not now",
+      buttonPositive: "Allow",
+    },
+  );
+
+  return granted === PermissionsAndroid.RESULTS.GRANTED;
+}
 
 function useAndroidStatus(isAndroid: boolean) {
   const [batteryIgnored, setBatteryIgnored] = useState<boolean | null>(null);
@@ -77,35 +137,32 @@ function useSpikeTracking(isAndroid: boolean) {
   const [lastSpike, setLastSpike] = useState<number | null>(null);
   const [spikeCount, setSpikeCount] = useState(0);
   const lastTriggerRef = useRef(0);
-  const strobeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!isAndroid) return;
 
-    const subscription = addAudioSpikeListener((event) => {
-      setLastSpike(event.peak);
-      setSpikeCount((count) => count + 1);
+    let timeoutId: TimeoutId = null;
+    const getTimeoutId = () => timeoutId;
+    const setTimeoutId = (id: TimeoutId) => {
+      timeoutId = id;
+    };
+    const scheduleStop = () => scheduleStrobeStop(getTimeoutId, setTimeoutId);
 
-      const now = Date.now();
-      if (now - lastTriggerRef.current < 3000) return;
-      lastTriggerRef.current = now;
-
-      ensureAlarmAudible().catch(() => undefined);
-      startStrobe({ intervalMs: 120, durationMs: 1200 }).catch(() => undefined);
-
-      if (strobeTimeoutRef.current) {
-        clearTimeout(strobeTimeoutRef.current);
-      }
-      strobeTimeoutRef.current = setTimeout(() => {
-        stopStrobe().catch(() => undefined);
-        strobeTimeoutRef.current = null;
-      }, 1400);
-    });
+    const subscription = addAudioSpikeListener((event) =>
+      handleSpikeEvent(
+        event,
+        setLastSpike,
+        setSpikeCount,
+        lastTriggerRef,
+        scheduleStop,
+      ),
+    );
 
     return () => {
       subscription.remove();
-      if (strobeTimeoutRef.current) {
-        clearTimeout(strobeTimeoutRef.current);
+      const existing = getTimeoutId();
+      if (existing) {
+        clearTimeout(existing);
       }
     };
   }, [isAndroid]);
@@ -128,8 +185,25 @@ function useListeningControl(
       return;
     }
 
-    await startAudioSampling(options);
-    setListening(true);
+    const allowed = await requestMicrophonePermission();
+    if (!allowed) {
+      Alert.alert(
+        "Microphone permission required",
+        "Enable microphone access to start listening for spikes.",
+      );
+      return;
+    }
+
+    try {
+      await startAudioSampling(options);
+      setListening(true);
+    } catch {
+      setListening(false);
+      Alert.alert(
+        "Audio setup failed",
+        "Unable to start the microphone. Try a different sample rate or restart the app.",
+      );
+    }
   };
 
   return { listening, toggleListening };

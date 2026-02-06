@@ -18,7 +18,6 @@ class AudioSamplingModule(private val reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
 
     private val isRecording = AtomicBoolean(false)
-    private val hasEmitted = AtomicBoolean(false)
     private var audioRecord: AudioRecord? = null
     private var audioThread: Thread? = null
 
@@ -64,7 +63,6 @@ class AudioSamplingModule(private val reactContext: ReactApplicationContext) :
         }
 
         audioRecord = record
-        hasEmitted.set(false)
         isRecording.set(true)
 
         audioThread = Thread {
@@ -75,6 +73,7 @@ class AudioSamplingModule(private val reactContext: ReactApplicationContext) :
             var spikeArmed = false
             var spikeStartMs = 0L
             var spikePeak = 0.0
+            var emittedForSpike = false
             while (isRecording.get()) {
                 val readCount = record.read(buffer, 0, buffer.size)
                 if (readCount <= 0) {
@@ -99,6 +98,7 @@ class AudioSamplingModule(private val reactContext: ReactApplicationContext) :
                         spikeArmed = true
                         spikeStartMs = nowMs
                         spikePeak = peak
+                        emittedForSpike = false
                     }
                 } else {
                     if (peak > spikePeak) {
@@ -107,12 +107,14 @@ class AudioSamplingModule(private val reactContext: ReactApplicationContext) :
                     val decayOk = peak <= baseline * decayRatio
                     val elapsed = nowMs - spikeStartMs
                     if (decayOk && elapsed <= decayWindowMs) {
-                        if (hasEmitted.compareAndSet(false, true)) {
+                        if (!emittedForSpike) {
                             emitSpike(spikePeak)
-                            stopInternal()
+                            emittedForSpike = true
                         }
+                        spikeArmed = false
                     } else if (elapsed > decayWindowMs) {
                         spikeArmed = false
+                        emittedForSpike = false
                     }
                 }
 
